@@ -1,0 +1,11 @@
+{
+  "name": "saw-ai-command-center",
+  "private": true,
+  "packageManager": "pnpm@12.29.0",
+  "scripts": {
+    "dev": "pnpm --parallel --filter @saw/api --filter @saw/desktop run dev",
+    "build": "pnpm --filter @saw/contracts build && pnpm --filter @saw/desktop build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm --filter @saw/api test"
+  }
+}
