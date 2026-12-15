@@ -66,6 +66,20 @@ export default function Workspaces() {
     }
   };
 
+  const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+  const handleBrowse = async () => {
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      const selected = await invoke<string | null>("pick_directory");
+      if (selected) {
+        setRootPath(selected);
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
   const handleRegisterExternal = async (e: React.FormEvent) => {
     e.preventDefault();
     setCreating(true);
@@ -140,6 +154,11 @@ export default function Workspaces() {
               style={{ padding: 6, width: "100%" }}
               placeholder="e.g. D:/Projects/Invexa"
             />
+            {inTauri && (
+              <button type="button" onClick={handleBrowse} style={{ marginTop: 6, padding: "6px 12px" }}>
+                Browse…
+              </button>
+            )}
           </label>
         )}
         <div style={{ display: "flex", gap: 8 }}>

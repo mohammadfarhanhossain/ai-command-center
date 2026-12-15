@@ -107,21 +107,21 @@ describe("config", () => {
       assert.strictEqual(cfg.sessionToken, "");
       assert.strictEqual(cfg.allowEmptyToken, true);
     });
+  });
 
-    test("loadConfig rejects empty token bypass in production", () => {
-      const savedNodeEnv = process.env.NODE_ENV;
-      try {
-        envGuard(() => {
-          process.env.NODE_ENV = "production";
-          delete process.env.SAW_SESSION_TOKEN;
-          process.env.SAW_ALLOW_EMPTY_TOKEN = "1";
-          assert.throws(() => loadConfig(), /production/);
-        });
-      } finally {
-        if (savedNodeEnv === undefined) delete process.env.NODE_ENV;
-        else process.env.NODE_ENV = savedNodeEnv;
-      }
-    });
+  test("loadConfig rejects empty token bypass in production", () => {
+    const savedNodeEnv = process.env.NODE_ENV;
+    try {
+      envGuard(() => {
+        process.env.NODE_ENV = "production";
+        delete process.env.SAW_SESSION_TOKEN;
+        process.env.SAW_ALLOW_EMPTY_TOKEN = "1";
+        assert.throws(() => loadConfig(), /production/);
+      });
+    } finally {
+      if (savedNodeEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = savedNodeEnv;
+    }
   });
 
   test("corrupt registry fails closed and is left untouched", () => {

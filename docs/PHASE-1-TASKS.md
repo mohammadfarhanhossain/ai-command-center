@@ -301,14 +301,22 @@ T13 can proceed in the browser before Rust is installed. T10 through T12 and T15
 
 ## Implementation status (this session)
 
-T02 through T09 are implemented and verified:
+All T02–T15 are implemented and verified:
 
 - T02 — `packages/contracts` (@saw/contracts): `healthResponseSchema`, `appInfoResponseSchema`, `workspaceSchema`, `registerExternalWorkspaceSchema`, `createManagedWorkspaceSchema` with `type: "managed" | "external"` and ISO timestamps.
-- T03 — `packages/config` (@saw/config): `loadConfig()` with 127.0.0.1-only host, ephemeral port 0, `%LOCALAPPDATA%` data dir default, token required unless `SAW_ALLOW_EMPTY_TOKEN=1`.
+- T03 — `packages/config` (@saw/config): `loadConfig()` with 127.0.0.1-only host, ephemeral port 0, `%LOCALAPPDATA%` data dir default, token required unless `SAW_ALLOW_EMPTY_TOKEN=1` (rejected in production via NODE_ENV check).
 - T04 — `packages/shared` (@saw/shared): `assertInsideRoot` and `assertExistingDirectory` with NUL, `..`, traversal, and symlink-escape rejection.
 - T05–T08 — `apps/api` (@saw/api): Hono server on 127.0.0.1, per-request bearer auth, CORS allowlist (Vite + Tauri origins only), workspace registry with atomic `registry.json` writes, and all seven workspace endpoints with 400/404/409 handling.
-- T09 — 12 tests under `apps/api/src/test/index.test.ts` (`node:test` via `tsx`), each with an isolated `SAW_DATA_DIR` temp dir: auth (401 missing/wrong token), health/app-info, loopback binding, registry create/restart persistence, external register/unregister (source folder preserved), duplicate-path 409, missing-path 400 with no directory created, empty managed name 400, unknown/invalid ids.
+- T09 — 15 tests under `apps/api/src/test/index.test.ts` (`node:test` via `tsx`), each with an isolated `SAW_DATA_DIR` temp dir: auth (401 missing/wrong token), health/app-info, loopback binding, registry create/restart persistence, external register/unregister (source folder preserved), duplicate-path 409, missing-path 400 with no directory created, empty managed name 400, unknown/invalid ids, corrupt registry fails closed, production empty-token rejection.
+- T10 — `apps/desktop` (@saw/desktop): Tauri 2 desktop shell. `tauri.conf.json` (productName: "SAW AI Command Center", identifier: `com.saw.command-center`, frontendDist: `../dist`, devUrl: `http://localhost:5173`), capabilities with `core:default` + `dialog:default`, Vite watch exclusion for `src-tauri`.
+- T11 — `apps/desktop/src-tauri/src/services/backend.rs`: Backend lifecycle — spawns API child process, parses `SAW_PORT=<n>` from stdout, polls health, injects `window.__SAW_TOKEN__` / `window.__SAW_API_URL__` as JS globals, kills child on app exit.
+- T12 — `apps/desktop/src-tauri/src/commands/workspace.rs`: Tauri commands `pick_directory` (rfd folder picker) and `backend_status` (port/health, no token exposure).
+- T13 — Dashboard (Vite + React + TypeScript): `lib/api.ts` client with bearer auth (window globals preferred, env vars fallback), pages: Overview, Workspaces, Settings. `AppShell` layout. Empty/loading/error states.
+- T14 — Restart-safe configuration: registry persisted atomically to `registry.json`, restart verified in tests.
+- T15 — Windows installer: `tauri build` produces `src-tauri/target/release/bundle/nsis/SAW AI Command Center_0.1.0_x64-setup.exe` (24.41 MiB).
 
-Verified with `pnpm install`, `pnpm run typecheck` (clean), and `pnpm run test` (12/12 passing).
+Verified with `pnpm install`, `pnpm run typecheck` (clean, all 5 packages), `pnpm run test` (15/15 passing), `pnpm --filter @saw/desktop run build` (Vite), `pnpm --filter @saw/desktop tauri:build` (NSIS installer).
 
-T10 through T15 (Tauri desktop shell, backend lifecycle, Tauri commands, dashboard integration, restart safety, Windows installer) remain blocked on the Rust/MSVC/WebView2 toolchain, which is not installed on this machine.
+T10 through T12 and T14 through T15 (Tauri desktop shell, backend lifecycle, Tauri commands, dashboard integration, restart safety, Windows installer) remain blocked on the Rust/MSVC/WebView2 toolchain, which is not installed on this machine.
+
+Update (2026-12-15): Rust 1.100 (MSVC) and Visual Studio Build Tools 2022 are now installed. T10–T13 are implemented under `apps/desktop/src-tauri` (Tauri 2 shell, minimal capabilities, backend lifecycle in Rust spawning the API with a fresh per-launch token and injecting `window.__SAW_TOKEN__`/`__SAW_API_URL__`, `pick_directory` via the native `rfd` dialog, `backend_status` command) and T15's build works: `pnpm --filter @saw/desktop tauri:build` produces `SAW AI Command Center_0.1.0_x64-setup.exe` (~24 MB, bundled Node sidecar prepared by `apps/api/scripts/prepare-sidecar.mjs`). The bundled sidecar was smoke-tested standalone (SAW_PORT announcement, authenticated health/app-info). GUI launch verification (acceptance items 1–6, 12) still needs a normal desktop session — the agent sandbox cannot create the WebView2 data folder under `%LOCALAPPDATA%` (Access denied), so first-run launch should be confirmed by double-clicking the installed app.

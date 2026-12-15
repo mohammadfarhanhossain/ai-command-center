@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Main window: core windowing only. Folder picking is a Rust command (rfd), no dialog plugin permission needed.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}
