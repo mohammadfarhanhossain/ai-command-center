@@ -6,6 +6,6 @@
     "dev": "pnpm --parallel --filter @saw/api --filter @saw/desktop run dev",
     "build": "pnpm --filter @saw/contracts --filter @saw/config --filter @saw/shared --filter @saw/agent-core --filter @saw/model-router --filter @saw/browser-engine run build && pnpm --filter @saw/desktop build",
     "typecheck": "pnpm -r typecheck",
-    "test": "pnpm --filter @saw/api test"
+    "test": "pnpm --filter @saw/contracts --filter @saw/config --filter @saw/shared --filter @saw/agent-core --filter @saw/model-router --filter @saw/browser-engine run build && pnpm --filter @saw/api test"
   }
 }
