@@ -1,19 +1,19 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "SAW AI Command Center",
+  "productName": "AI Command Center",
   "version": "0.1.0",
   "identifier": "com.saw.command-center",
   "build": {
     "beforeDevCommand": "pnpm dev",
     "devUrl": "http://localhost:5173",
-    "beforeBuildCommand": "pnpm build",
+    "beforeBuildCommand": "pnpm build && node ../../scripts/prepare-sidecar.mjs",
     "frontendDist": "../dist"
   },
   "app": {
     "windows": [
       {
         "label": "main",
-        "title": "SAW AI Command Center",
+        "title": "AI Command Center",
         "width": 1100,
         "height": 750,
         "minWidth": 800,
@@ -31,7 +31,7 @@
       "icons/icon.png",
       "icons/icon.ico"
     ],
-    "resources": ["resources/server.mjs", "resources/node.exe"],
+    "resources": ["resources/server.mjs", "resources/api-dist/**"],
     "windows": {
       "nsis": {
         "installMode": "currentUser"

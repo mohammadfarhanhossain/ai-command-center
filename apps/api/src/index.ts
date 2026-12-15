@@ -3,6 +3,9 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { secureHeaders } from "hono/secure-headers";
 import { loadConfig } from "@saw/config";
+import { createAgent } from "@saw/agent-core";
+import { createRouter } from "@saw/model-router";
+import { createBrowser } from "@saw/browser-engine";
 import { authMiddleware } from "./middleware/auth";
 import { corsMiddleware } from "./middleware/cors";
 import { registerRoutes } from "./routes";
@@ -13,6 +16,9 @@ export function createApp() {
   const app = new Hono();
   const registry = new WorkspaceRegistry(config.dataDir);
   const runtimeInfo = { host: config.host, port: config.port, dataDir: config.dataDir };
+  const agent = createAgent("default");
+  const modelRouter = createRouter({});
+  const browserEngine = createBrowser(true);
 
   app.use("/*", corsMiddleware);
   app.use("/*", secureHeaders());
@@ -32,7 +38,7 @@ export function createApp() {
     return c.json({ error: "internal error" }, 500);
   });
 
-  return { app, registry, config, runtimeInfo };
+  return { app, registry, config, runtimeInfo, agent, modelRouter, browserEngine };
 }
 
 if (import.meta.main) {

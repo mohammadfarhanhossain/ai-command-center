@@ -1,4 +1,4 @@
-# SAW AI Command Center
+# AI Command Center
 
 Windows-এর জন্য local-first desktop application। Phase 1-এ desktop shell, local Hono API, dashboard, এবং workspace registration তৈরি হবে। AI model, browser automation, এবং autonomous coding এই phase-এ নেই।
 
@@ -32,7 +32,7 @@ Frontend Next.js নয়। Tauri-এর জন্য static Vite build যথ
 
 T01 (repository initialization) and T02–T09 (shared contracts, config, path safety, Hono API with auth, workspace registry and routes, and the API test suite) are implemented. `pnpm install`, `pnpm run typecheck`, `pnpm run test` (15 tests), and `pnpm run build` (desktop production build) pass.
 
-Rust 1.100 (MSVC) and VS Build Tools are now installed, and the Tauri shell (T10–T13) is implemented: `src-tauri` spawns the API backend with a fresh per-launch token, injects it into the window as `window.__SAW_TOKEN__`, and kills the backend on exit. `pnpm --filter @saw/desktop tauri:build` produces the NSIS installer (`SAW AI Command Center_0.1.0_x64-setup.exe`, ~24 MB, bundled Node sidecar via `apps/api/scripts/prepare-sidecar.mjs`). GUI launch verification still needs a normal desktop session (the agent sandbox cannot create the WebView2 data folder under `%LOCALAPPDATA%`).
+Rust 1.100 (MSVC) and VS Build Tools are now installed, and the Tauri shell (T10–T13) is implemented: `src-tauri` spawns the API backend with a fresh per-launch token, injects it into the window as `window.__SAW_TOKEN__`, and kills the backend on exit. `pnpm --filter @saw/desktop tauri:build` produces the NSIS installer (`AI Command Center_0.1.0_x64-setup.exe`, ~24 MB, bundled Node sidecar via `apps/api/scripts/prepare-sidecar.mjs`). GUI launch verification still needs a normal desktop session (the agent sandbox cannot create the WebView2 data folder under `%LOCALAPPDATA%`).
 
 ## Scripts
 

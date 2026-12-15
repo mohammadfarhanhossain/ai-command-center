@@ -13,7 +13,7 @@ export const appInfoResponseSchema = z.object({
 export type AppInfoResponse = z.infer<typeof appInfoResponseSchema>;
 
 export const APP_INFO = {
-  name: "SAW AI Command Center",
+  name: "AI Command Center",
   version: "0.1.0",
   phase: 1,
 } as const satisfies AppInfoResponse;

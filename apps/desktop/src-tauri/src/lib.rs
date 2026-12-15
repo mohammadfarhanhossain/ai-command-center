@@ -19,7 +19,7 @@ pub fn run() {
             commands::workspace::backend_status
         ])
         .build(tauri::generate_context!())
-        .expect("error while building SAW AI Command Center")
+        .expect("error while building AI Command Center")
         .run(|app_handle, event| {
             if matches!(event, tauri::RunEvent::Exit) {
                 services::backend::kill_child(app_handle);

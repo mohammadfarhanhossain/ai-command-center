@@ -7,6 +7,7 @@ export const workspaceSchema = z.object({
   rootPath: z.string().min(1),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
+  writeEnabled: z.boolean().optional(),
 });
 
 export type Workspace = z.infer<typeof workspaceSchema>;

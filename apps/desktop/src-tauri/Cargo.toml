@@ -1,8 +1,8 @@
 [package]
 name = "saw-desktop"
 version = "0.1.0"
-description = "SAW AI Command Center desktop shell"
-authors = ["SAW AI Command Center"]
+description = "AI Command Center desktop shell"
+authors = ["AI Command Center"]
 license = ""
 repository = ""
 edition = "2024"

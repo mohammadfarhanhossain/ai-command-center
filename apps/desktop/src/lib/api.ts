@@ -1,4 +1,4 @@
-import { type HealthResponse, type AppInfoResponse } from "@saw/contracts";
+import { type HealthResponse, type AppInfoResponse, type Workspace as ContractsWorkspace } from "@saw/contracts";
 
 // Runtime injection (preferred): the desktop shell sets
 // window.__SAW_TOKEN__ / window.__SAW_API_URL__ at launch with a fresh
@@ -42,6 +42,7 @@ export interface Workspace {
   rootPath: string;
   createdAt: string;
   updatedAt: string;
+  writeEnabled?: boolean;
 }
 
 export type { HealthResponse, AppInfoResponse };
@@ -109,6 +110,125 @@ export async function unregisterWorkspace(id: string): Promise<void> {
     const text = await res.text();
     throw new Error(text || `Unregister failed: ${res.status}`);
   }
+}
+
+export async function browseWorkspace(workspaceId: string, path: string): Promise<{
+  workspaceId: string;
+  path: string;
+  entries: Array<{ name: string; type: "file" | "directory"; size?: number }>;
+}> {
+  const res = await fetch(
+    `${baseUrl()}/api/v1/workspaces/${encodeURIComponent(workspaceId)}/browse?path=${encodeURIComponent(path)}`,
+    { headers: headers() }
+  );
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(text || `Browse failed: ${res.status}`);
+  }
+  return (await res.json()) as {
+    workspaceId: string;
+    path: string;
+    entries: Array<{ name: string; type: "file" | "directory"; size?: number }>;
+  };
+}
+
+export async function enableWrite(id: string): Promise<void> {
+  const res = await fetch(`${baseUrl()}/api/v1/workspaces/${encodeURIComponent(id)}/write/enable`, {
+    method: "POST",
+    headers: headers(),
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(text || `Enable write failed: ${res.status}`);
+  }
+}
+
+export async function disableWrite(id: string): Promise<void> {
+  const res = await fetch(`${baseUrl()}/api/v1/workspaces/${encodeURIComponent(id)}/write/disable`, {
+    method: "POST",
+    headers: headers(),
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(text || `Disable write failed: ${res.status}`);
+  }
+}
+
+export async function writeFile(body: {
+  workspaceId: string;
+  path: string;
+  content: string;
+}): Promise<{ ok: boolean; path: string; size: number }> {
+  const res = await fetch(
+    `${baseUrl()}/api/v1/workspaces/${encodeURIComponent(body.workspaceId)}/file`,
+    {
+      method: "PUT",
+      headers: headers(),
+      body: JSON.stringify({ path: body.path, content: body.content }),
+    }
+  );
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(text || `Write file failed: ${res.status}`);
+  }
+  return (await res.json()) as { ok: boolean; path: string; size: number };
+}
+
+export async function deleteWorkspaceFile(body: {
+  workspaceId: string;
+  path: string;
+}): Promise<{ ok: boolean; path: string }> {
+  const res = await fetch(
+    `${baseUrl()}/api/v1/workspaces/${encodeURIComponent(body.workspaceId)}/file`,
+    {
+      method: "DELETE",
+      headers: headers(),
+      body: JSON.stringify({ path: body.path }),
+    }
+  );
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(text || `Delete file failed: ${res.status}`);
+  }
+  return (await res.json()) as { ok: boolean; path: string };
+}
+
+export async function createWorkspaceDirectory(body: {
+  workspaceId: string;
+  path: string;
+}): Promise<{ ok: boolean; path: string }> {
+  const res = await fetch(
+    `${baseUrl()}/api/v1/workspaces/${encodeURIComponent(body.workspaceId)}/directory`,
+    {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify({ path: body.path }),
+    }
+  );
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(text || `Create directory failed: ${res.status}`);
+  }
+  return (await res.json()) as { ok: boolean; path: string };
+}
+
+export async function deleteWorkspaceDirectory(body: {
+  workspaceId: string;
+  path: string;
+}): Promise<{ ok: boolean; path: string }> {
+  const res = await fetch(
+    `${baseUrl()}/api/v1/workspaces/${encodeURIComponent(body.workspaceId)}/directory`,
+    {
+      method: "DELETE",
+      headers: headers(),
+      body: JSON.stringify({ path: body.path }),
+    }
+  );
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(text || `Delete directory failed: ${res.status}`);
+  }
+  return (await res.json()) as { ok: boolean; path: string };
 }
 
 export function apiBase(): string {

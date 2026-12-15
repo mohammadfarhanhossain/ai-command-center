@@ -15,3 +15,25 @@ export {
   createManagedWorkspaceSchema,
   type CreateManagedWorkspace,
 } from "./workspace";
+export {
+  browseResponseSchema,
+  type BrowseResponse,
+  browseEntrySchema,
+  type BrowseEntry,
+  browseQuerySchema,
+  type BrowseQuery,
+} from "./browse";
+export {
+  writeFileRequestSchema,
+  type WriteFileRequest,
+  writeFileResponseSchema,
+  type WriteFileResponse,
+  deleteFileRequestSchema,
+  type DeleteFileRequest,
+  deleteFileResponseSchema,
+  type DeleteFileResponse,
+  createDirectoryRequestSchema,
+  type CreateDirectoryRequest,
+  directoryResponseSchema,
+  type DirectoryResponse,
+} from "./files";

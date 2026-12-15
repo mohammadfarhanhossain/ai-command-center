@@ -1,6 +1,7 @@
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { randomUUID } from "node:crypto";
+import Database from "better-sqlite3";
+import { existsSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { randomUUID } from "node:crypto";
 import {
   workspaceSchema,
   registerExternalWorkspaceSchema,
@@ -43,62 +44,114 @@ type WorkspaceRecord = {
   rootPath: string;
   createdAt: string;
   updatedAt: string;
+  writeEnabled: boolean;
+};
+
+type DbInsertParams = Omit<WorkspaceRecord, "writeEnabled"> & { writeEnabled: number };
+
+type DbRow = {
+  id: string;
+  name: string;
+  type: string;
+  root_path: string;
+  created_at: string;
+  updated_at: string;
+  write_enabled: number;
 };
 
 export class WorkspaceRegistry {
-  private readonly registryPath: string;
+  private readonly db: Database.Database;
   private readonly workspacesRoot: string;
   private workspaces: Map<string, WorkspaceRecord>;
+  private readonly insertStmt: Database.Statement<DbInsertParams, Database.RunResult>;
+  private readonly enableWriteStmt: Database.Statement<{ id: string }, Database.RunResult>;
+  private readonly disableWriteStmt: Database.Statement<{ id: string }, Database.RunResult>;
 
   constructor(private readonly dataDir: string) {
-    this.registryPath = join(dataDir, "registry.json");
     this.workspacesRoot = join(dataDir, "workspaces");
     this.workspaces = new Map();
+    this.db = this.openDatabase(dataDir);
+    this.insertStmt = this.db.prepare<DbInsertParams, Database.RunResult>(
+      "INSERT INTO workspaces (id, name, type, root_path, created_at, updated_at, write_enabled) VALUES (@id, @name, @type, @rootPath, @createdAt, @updatedAt, @writeEnabled)"
+    );
+    this.enableWriteStmt = this.db.prepare<{ id: string }, Database.RunResult>(
+      "UPDATE workspaces SET write_enabled = 1 WHERE id = @id"
+    );
+    this.disableWriteStmt = this.db.prepare<{ id: string }, Database.RunResult>(
+      "UPDATE workspaces SET write_enabled = 0 WHERE id = @id"
+    );
     this.load();
   }
 
-  private load(): void {
-    if (!existsSync(this.registryPath)) {
-      return;
-    }
-    let raw: string;
-    try {
-      raw = readFileSync(this.registryPath, "utf8");
-    } catch {
-      // Fail closed: never start empty and overwrite an unreadable registry.
-      throw new Error(`Unable to read registry: ${this.registryPath}`);
-    }
-    if (raw.trim() === "") {
-      return;
-    }
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(raw);
-    } catch {
-      throw new Error(`Unable to parse registry: ${this.registryPath}`);
-    }
-    if (!Array.isArray(parsed)) {
-      throw new Error("Registry must contain a JSON array");
-    }
-    for (const entry of parsed) {
-      const record = workspaceSchema.parse(entry);
-      this.workspaces.set(record.id, record);
+  close(): void {
+    if (this.db.open) {
+      this.db.close();
     }
   }
 
-  private save(): void {
-    mkdirSync(this.dataDir, { recursive: true });
-    // Keep the previous registry as .bak before replacing it.
-    if (existsSync(this.registryPath)) {
-      try {
-        copyFileSync(this.registryPath, this.registryPath + ".bak");
-      } catch {
-        // Backup is best-effort; atomic rename below is the primary safeguard.
+  private openDatabase(dataDir: string): Database.Database {
+    mkdirSync(dataDir, { recursive: true });
+    const dbPath = join(dataDir, "registry.sqlite");
+    const db = new Database(dbPath);
+    try {
+    db.pragma("journal_mode = WAL");
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS workspaces (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        type TEXT NOT NULL,
+        root_path TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        write_enabled INTEGER NOT NULL DEFAULT 0
+      )
+    `);
+    // Migration: add write_enabled column if it doesn't exist (existing Phase 2/3 databases).
+    try {
+      const columns = db
+        .prepare("PRAGMA table_info(workspaces)")
+        .all() as Array<{ name: string }>;
+      const hasWriteEnabled = columns.some((c) => c.name === "write_enabled");
+      if (!hasWriteEnabled) {
+        db.exec("ALTER TABLE workspaces ADD COLUMN write_enabled INTEGER NOT NULL DEFAULT 0");
       }
+    } catch {
+      // Column check failed; table is fresh, write_enabled already exists from CREATE TABLE.
     }
-    const tmp = `${this.registryPath}.tmp-${randomUUID()}`;
-    writeFileSync(tmp, JSON.stringify([...this.workspaces.values()], null, 2), "utf8");
-    renameSync(tmp, this.registryPath);
+    } catch (e) {
+      // Corrupt/unreadable database: fail closed without leaking the handle
+      // (an open handle would lock the file, e.g. blocking test cleanup).
+      try {
+        db.close();
+      } catch {
+        // Handle may already be closed/unopened.
+      }
+      throw e;
+    }
+    return db;
+  }
+
+  private load(): void {
+    const rows = this.db
+      .prepare(
+        "SELECT id, name, type, root_path, created_at, updated_at, write_enabled FROM workspaces"
+      )
+      .all() as DbRow[];
+    for (const row of rows) {
+      const base = workspaceSchema.parse({
+        id: row.id,
+        name: row.name,
+        type: row.type,
+        rootPath: row.root_path,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+      });
+      const record: WorkspaceRecord = {
+        ...base,
+        writeEnabled: row.write_enabled === 1,
+      };
+      this.workspaces.set(record.id, record);
+    }
   }
 
   private now(): string {
@@ -117,16 +170,37 @@ export class WorkspaceRegistry {
     return record;
   }
 
+  isWriteEnabled(id: string): boolean {
+    const record = this.workspaces.get(id);
+    return record?.writeEnabled ?? false;
+  }
+
+  enableWrite(id: string): void {
+    this.get(id); // throws NotFoundError if missing
+    this.enableWriteStmt.run({ id });
+    const record = this.workspaces.get(id);
+    if (record) {
+      record.writeEnabled = true;
+    }
+  }
+
+  disableWrite(id: string): void {
+    this.get(id); // throws NotFoundError if missing
+    this.disableWriteStmt.run({ id });
+    const record = this.workspaces.get(id);
+    if (record) {
+      record.writeEnabled = false;
+    }
+  }
+
   registerExternal(input: RegisterExternalWorkspace): Workspace {
     let rootPath: string;
     try {
       rootPath = assertExistingDirectory(input.rootPath);
     } catch {
-      // Do not echo absolute paths back to the caller.
       throw new ValidationError("Invalid rootPath: directory must exist and be a real directory");
     }
     const resolvedRoot = resolve(rootPath);
-    // Windows filesystems are case-insensitive: compare case-folded.
     const duplicate = [...this.workspaces.values()].find(
       (record) => resolve(record.rootPath).toLowerCase() === resolvedRoot.toLowerCase(),
     );
@@ -140,9 +214,13 @@ export class WorkspaceRegistry {
       rootPath,
       createdAt: this.now(),
       updatedAt: this.now(),
+      writeEnabled: false,
     };
+    const tx = this.db.transaction((rec: WorkspaceRecord) => {
+      this.insertStmt.run({ ...rec, writeEnabled: rec.writeEnabled ? 1 : 0 });
+    });
+    tx(record);
     this.workspaces.set(record.id, record);
-    this.save();
     return record;
   }
 
@@ -163,16 +241,24 @@ export class WorkspaceRegistry {
       rootPath,
       createdAt: this.now(),
       updatedAt: this.now(),
+      writeEnabled: false,
     };
+    const tx = this.db.transaction((rec: WorkspaceRecord) => {
+      this.insertStmt.run({ ...rec, writeEnabled: rec.writeEnabled ? 1 : 0 });
+    });
+    tx(record);
     this.workspaces.set(record.id, record);
-    this.save();
     return record;
   }
 
   unregister(id: string): Workspace {
     const record = this.get(id);
+    const deleteStmt = this.db.prepare("DELETE FROM workspaces WHERE id = @id");
+    const tx = this.db.transaction(() => {
+      deleteStmt.run({ id });
+    });
+    tx();
     this.workspaces.delete(id);
-    this.save();
     return record;
   }
 

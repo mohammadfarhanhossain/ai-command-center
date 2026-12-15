@@ -17,6 +17,8 @@ apps/desktop/src-tauri/target/
 apps/desktop/src-tauri/gen/
 apps/desktop/src-tauri/resources/node.exe
 apps/desktop/src-tauri/resources/server.mjs
+apps/desktop/src-tauri/resources/api-dist/
+apps/api/tmp/
 
 .saw/
 *.log
@@ -28,3 +30,5 @@ registry.json
 *.tmp
 .agents/
 .claude/
+
+storage/*.sqlite*

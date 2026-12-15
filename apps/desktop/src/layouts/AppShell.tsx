@@ -27,7 +27,7 @@ export default function AppShell({ current, onNavigate, children }: AppShellProp
         }}
       >
         <div style={{ fontWeight: 600, fontSize: 18, marginBottom: 24 }}>
-          SAW AI Command Center
+          AI Command Center
         </div>
         {NAV.map((item) => (
           <button

@@ -28,7 +28,7 @@ Phase 1 persistence is a JSON registry on disk so configuration and workspace re
 
 When Phase 1 is done:
 
-1. SAW AI Command Center launches on Windows.
+1. AI Command Center launches on Windows.
 2. The desktop application starts the local backend service.
 3. The dashboard is reachable on localhost.
 4. Closing the desktop application shuts the backend down cleanly.
@@ -179,7 +179,7 @@ Validate the path before create or register. Every JSON body and path parameter 
 
 ```json
 {
-  "name": "SAW AI Command Center",
+  "name": "AI Command Center",
   "version": "0.1.0",
   "phase": 1
 }

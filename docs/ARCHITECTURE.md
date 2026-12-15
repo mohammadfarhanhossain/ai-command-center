@@ -1,6 +1,6 @@
 # Architecture
 
-SAW AI Command Center is a Windows desktop app. Three processes cooperate:
+AI Command Center is a Windows desktop app. Three processes cooperate:
 
 1. **Tauri / Rust** owns the window, the file picker, managed-directory creation, and the backend child process.
 2. **React + Vite** renders the dashboard inside that window. It is a static frontend.

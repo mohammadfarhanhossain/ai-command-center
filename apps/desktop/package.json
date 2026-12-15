@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "SAW AI Command Center desktop dashboard (React + Vite + TypeScript)",
+  "description": "AI Command Center desktop dashboard (React + Vite + TypeScript)",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",

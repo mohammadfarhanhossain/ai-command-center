@@ -2,7 +2,7 @@
   "name": "@saw/config",
   "version": "0.1.0",
   "private": true,
-  "description": "Application configuration for SAW AI Command Center",
+  "description": "Application configuration for AI Command Center",
   "main": "src/index.ts",
   "types": "src/index.ts",
   "exports": {
