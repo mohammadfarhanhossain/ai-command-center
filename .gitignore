@@ -34,4 +34,3 @@ registry.json
 storage/*.sqlite*
 apps/desktop/src-tauri/resources/package.json
 storage/*.sqlite*
-apps/desktop/src-tauri/resources/package.json
