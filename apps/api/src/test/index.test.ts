@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";
 import { type AddressInfo } from "node:net";
-import { join, resolve } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { serve } from "@hono/node-server";
 import { createApp } from "../index";
 import { loadConfig } from "@saw/config";
@@ -137,7 +137,7 @@ describe("config", () => {
     }
   });
 
-  test("duplicate external path is detected case-insensitively (Windows)", () => {
+  test("duplicate external path is detected case-insensitively (Windows)", { skip: process.platform !== "win32" }, () => {
     const dataDir = tempDir();
     const extDir = tempDir();
     try {
@@ -161,7 +161,7 @@ describe("shared paths", () => {
   test("assertInsideRoot rejects parent-directory escape", () => {
     const root = tempDir();
     try {
-      assert.throws(() => assertInsideRoot("..\\Windows", root));
+      assert.throws(() => assertInsideRoot(`..${sep}Windows`, root));
     } finally {
       removeDir(root);
     }
