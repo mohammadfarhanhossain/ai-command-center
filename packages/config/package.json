@@ -2,6 +2,7 @@
   "name": "@saw/config",
   "version": "0.1.0",
   "private": true,
+  "type": "module",
   "description": "Application configuration for AI Command Center",
   "main": "dist/index.js",
   "types": "src/index.ts",
