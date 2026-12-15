@@ -1,6 +1,6 @@
 import { chromium } from "playwright";
 import type { Browser, Page } from "playwright";
-import type { BrowserEngine } from "./types";
+import type { BrowserEngine } from "./types.js";
 
 let browserInstance: Browser | null = null;
 let pageInstance: Page | null = null;

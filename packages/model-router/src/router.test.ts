@@ -1,7 +1,7 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { createRouter } from "./router";
-import type { ModelRouter } from "./types";
+import { createRouter } from "./router.js";
+import type { ModelRouter } from "./types.js";
 
 describe("model-router", () => {
   test("createRouter returns a ModelRouter with route and listModels", () => {

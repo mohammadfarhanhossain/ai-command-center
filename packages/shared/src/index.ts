@@ -1,1 +1,1 @@
-export { assertInsideRoot, assertExistingDirectory } from "./paths";
+export { assertInsideRoot, assertExistingDirectory } from "./paths.js";

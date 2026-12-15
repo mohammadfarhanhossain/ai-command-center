@@ -63,13 +63,49 @@ All T01–T06 implemented and verified:
 - All three packages typecheck and test independently
 - Wired behind Phase 1 API (no new HTTP endpoints)
 
-## Phase 4 — Current (in progress)
+## Phase 4 — Complete
 
 - Local executor: explicit write permission per workspace
 - File write/delete endpoints (`PUT/DELETE /api/v1/workspaces/:id/file`, `POST/DELETE /api/v1/workspaces/:id/directory`)
 - `write_enabled` column in SQLite registry (default off)
 - Path safety via `assertInsideRoot` — traversal, NUL, symlink escape rejected
 - Unregister never deletes external workspace files
+
+## Phase 5 — Complete
+
+- Terminal execution: `POST /api/v1/workspaces/:id/execute` (requires `write_enabled`)
+- Git integration: status/diff/commit/branch/worktree endpoints (require `write_enabled`)
+
+## Phase 6 — Complete
+
+- Code review: `POST /api/v1/workspaces/:id/review`
+- Test generation/run: `POST /api/v1/workspaces/:id/review/tests/generate|run`
+- Fix loop: `POST /api/v1/workspaces/:id/review/fix-loop`
+
+## Phase 7 — Production readiness (in progress)
+
+- Audit logging: `AuditLogService` (SQLite `audit_logs`, max 10k entries), audit
+  middleware on all `/api/v1/*` requests, `GET /api/v1/audit/logs` and
+  `GET /api/v1/workspaces/:id/audit/logs`
+- `@saw/*` packages build real JS to `dist/` (`exports.default` → `dist/index.js`);
+  relative imports use explicit `.js` extensions for plain-Node ESM
+- Sidecar bundling: `pnpm deploy --prod --config.node-linker=hoisted` in
+  `scripts/prepare-sidecar.mjs`; Tauri resources mapped to the resource root
+  (`node.exe`, `server.mjs`, `api-dist/`, `node_modules/`, `package.json`)
+- Verified: typecheck (9 packages), all tests (`pnpm -r test`: api 50,
+  agent-core/model-router/browser-engine 3 each), root build, sidecar boot
+  smoke test (health + audit endpoints from the bundled `resources/` layout),
+  NSIS installer build (30.33 MiB)
+  (`apps/desktop/src-tauri/target/release/bundle/nsis/AI Command Center_0.1.0_x64-setup.exe`),
+  installer contents verified against the generated NSIS script
+  (`target/release/nsis/x64/installer.nsi`)
+- Bundled `node_modules` pruned to ~55 MB (dev tooling and better-sqlite3
+  build intermediates removed in `prepare-sidecar.mjs`)
+- Remaining: installed-app runtime verification on a desktop machine
+  (GUI launch + silent install unverifiable in a non-interactive shell —
+  Tauri setup fails with AccessDenied before app code runs, and the NSIS
+  script's WebView2/download paths check out for present runtimes; the exact
+  spawn command `node.exe server.mjs` is smoke-tested from the bundled layout)
 
 ## Completion Requirements
 

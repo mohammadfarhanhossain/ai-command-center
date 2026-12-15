@@ -1,2 +1,2 @@
-export { createBrowser } from "./browser";
-export type { BrowserEngine } from "./types";
+export { createBrowser } from "./browser.js";
+export type { BrowserEngine } from "./types.js";

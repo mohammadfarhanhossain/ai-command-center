@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { buildAgentGraph } from "./graph";
-import type { Agent, AgentState } from "./types";
+import { buildAgentGraph } from "./graph.js";
+import type { Agent, AgentState } from "./types.js";
 
 export function createAgent(workspaceId: string): Agent {
   const id = randomUUID();

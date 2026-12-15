@@ -4,7 +4,7 @@ import { readdirSync, statSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { browseResponseSchema, browseQuerySchema, type BrowseResponse } from "@saw/contracts";
 import { assertInsideRoot } from "@saw/shared";
-import { WorkspaceRegistry, NotFoundError } from "../services/workspace-registry";
+import { WorkspaceRegistry, NotFoundError } from "../services/workspace-registry.js";
 
 const IdParams = z.object({ id: z.string().uuid() });
 

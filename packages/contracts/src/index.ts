@@ -1,12 +1,12 @@
 export {
   healthResponseSchema,
   type HealthResponse,
-} from "./health";
+} from "./health.js";
 export {
   appInfoResponseSchema,
   type AppInfoResponse,
   APP_INFO,
-} from "./app-info";
+} from "./app-info.js";
 export {
   workspaceSchema,
   type Workspace,
@@ -14,7 +14,7 @@ export {
   type RegisterExternalWorkspace,
   createManagedWorkspaceSchema,
   type CreateManagedWorkspace,
-} from "./workspace";
+} from "./workspace.js";
 export {
   browseResponseSchema,
   type BrowseResponse,
@@ -22,7 +22,7 @@ export {
   type BrowseEntry,
   browseQuerySchema,
   type BrowseQuery,
-} from "./browse";
+} from "./browse.js";
 export {
   writeFileRequestSchema,
   type WriteFileRequest,
@@ -36,4 +36,60 @@ export {
   type CreateDirectoryRequest,
   directoryResponseSchema,
   type DirectoryResponse,
-} from "./files";
+} from "./files.js";
+export {
+  executeCommandRequestSchema,
+  type ExecuteCommandRequest,
+  executeCommandResponseSchema,
+  type ExecuteCommandResponse,
+} from "./terminal.js";
+export {
+  gitStatusRequestSchema,
+  type GitStatusRequest,
+  gitStatusResponseSchema,
+  type GitStatusResponse,
+  gitDiffRequestSchema,
+  type GitDiffRequest,
+  gitDiffResponseSchema,
+  type GitDiffResponse,
+  gitCommitRequestSchema,
+  type GitCommitRequest,
+  gitCommitResponseSchema,
+  type GitCommitResponse,
+  gitBranchRequestSchema,
+  type GitBranchRequest,
+  gitBranchResponseSchema,
+  type GitBranchResponse,
+  gitWorktreeRequestSchema,
+  type GitWorktreeRequest,
+  gitWorktreeResponseSchema,
+  type GitWorktreeResponse,
+} from "./git.js";
+export {
+  reviewCodeRequestSchema,
+  type ReviewCodeRequest,
+  reviewIssueSchema,
+  type ReviewIssue,
+  reviewCodeResponseSchema,
+  type ReviewCodeResponse,
+  generateTestsRequestSchema,
+  type GenerateTestsRequest,
+  generateTestsResponseSchema,
+  type GenerateTestsResponse,
+  runTestsRequestSchema,
+  type RunTestsRequest,
+  runTestsResponseSchema,
+  type RunTestsResponse,
+  fixLoopRequestSchema,
+  type FixLoopRequest,
+  fixLoopResponseSchema,
+  type FixLoopResponse,
+} from "./review.js";
+export {
+  auditLogEntrySchema,
+  type AuditLogEntry,
+  auditLogQuerySchema,
+  type AuditLogQuery,
+  auditLogResponseSchema,
+  type AuditLogResponse,
+} from "./audit.js";

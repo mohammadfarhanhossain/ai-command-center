@@ -216,10 +216,10 @@ export class WorkspaceRegistry {
       updatedAt: this.now(),
       writeEnabled: false,
     };
-    const tx = this.db.transaction((rec: WorkspaceRecord) => {
-      this.insertStmt.run({ ...rec, writeEnabled: rec.writeEnabled ? 1 : 0 });
+    const tx = this.db.transaction((rec: DbInsertParams) => {
+      this.insertStmt.run(rec);
     });
-    tx(record);
+    tx({ ...record, writeEnabled: 0 });
     this.workspaces.set(record.id, record);
     return record;
   }
@@ -243,17 +243,19 @@ export class WorkspaceRegistry {
       updatedAt: this.now(),
       writeEnabled: false,
     };
-    const tx = this.db.transaction((rec: WorkspaceRecord) => {
-      this.insertStmt.run({ ...rec, writeEnabled: rec.writeEnabled ? 1 : 0 });
+    const tx = this.db.transaction((rec: DbInsertParams) => {
+      this.insertStmt.run(rec);
     });
-    tx(record);
+    tx({ ...record, writeEnabled: 0 });
     this.workspaces.set(record.id, record);
     return record;
   }
 
   unregister(id: string): Workspace {
     const record = this.get(id);
-    const deleteStmt = this.db.prepare("DELETE FROM workspaces WHERE id = @id");
+    const deleteStmt = this.db.prepare<{ id: string }, Database.RunResult>(
+      "DELETE FROM workspaces WHERE id = @id"
+    );
     const tx = this.db.transaction(() => {
       deleteStmt.run({ id });
     });

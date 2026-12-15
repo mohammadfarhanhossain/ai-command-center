@@ -6,15 +6,18 @@ import { loadConfig } from "@saw/config";
 import { createAgent } from "@saw/agent-core";
 import { createRouter } from "@saw/model-router";
 import { createBrowser } from "@saw/browser-engine";
-import { authMiddleware } from "./middleware/auth";
-import { corsMiddleware } from "./middleware/cors";
-import { registerRoutes } from "./routes";
-import { WorkspaceRegistry } from "./services/workspace-registry";
+import { authMiddleware } from "./middleware/auth.js";
+import { corsMiddleware } from "./middleware/cors.js";
+import { createAuditMiddleware } from "./middleware/audit.js";
+import { registerRoutes } from "./routes/index.js";
+import { WorkspaceRegistry } from "./services/workspace-registry.js";
+import { AuditLogService } from "./services/audit.js";
 
 export function createApp() {
   const config = loadConfig();
   const app = new Hono();
   const registry = new WorkspaceRegistry(config.dataDir);
+  const auditLog = new AuditLogService(config.dataDir);
   const runtimeInfo = { host: config.host, port: config.port, dataDir: config.dataDir };
   const agent = createAgent("default");
   const modelRouter = createRouter({});
@@ -30,15 +33,16 @@ export function createApp() {
     }),
   );
   app.use("/api/v1/*", authMiddleware);
+  app.use("/api/v1/*", createAuditMiddleware(auditLog));
 
-  registerRoutes(app, registry, () => runtimeInfo);
+  registerRoutes(app, registry, auditLog, modelRouter, () => runtimeInfo);
 
   app.onError((err, c) => {
     console.error(err);
     return c.json({ error: "internal error" }, 500);
   });
 
-  return { app, registry, config, runtimeInfo, agent, modelRouter, browserEngine };
+  return { app, registry, auditLog, config, runtimeInfo, agent, modelRouter, browserEngine };
 }
 
 if (import.meta.main) {

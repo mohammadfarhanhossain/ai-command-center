@@ -31,7 +31,13 @@
       "icons/icon.png",
       "icons/icon.ico"
     ],
-    "resources": ["resources/server.mjs", "resources/api-dist/**"],
+    "resources": {
+      "resources/node.exe": "node.exe",
+      "resources/server.mjs": "server.mjs",
+      "resources/package.json": "package.json",
+      "resources/api-dist/": "api-dist/",
+      "resources/node_modules/": "node_modules/"
+    },
     "windows": {
       "nsis": {
         "installMode": "currentUser"

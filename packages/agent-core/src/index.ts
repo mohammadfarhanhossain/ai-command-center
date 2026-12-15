@@ -1,2 +1,2 @@
-export { createAgent } from "./agent";
-export type { Agent, AgentState } from "./types";
+export { createAgent } from "./agent.js";
+export type { Agent, AgentState } from "./types.js";

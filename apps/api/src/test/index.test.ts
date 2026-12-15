@@ -5,11 +5,12 @@ import { tmpdir, homedir } from "node:os";
 import { type AddressInfo } from "node:net";
 import { join, resolve, sep } from "node:path";
 import { serve } from "@hono/node-server";
-import { createApp } from "../index";
+import { createApp } from "../index.js";
 import { loadConfig } from "@saw/config";
 import { assertInsideRoot, assertExistingDirectory } from "@saw/shared";
-import { WorkspaceRegistry, ConflictError } from "../services/workspace-registry";
-import { healthResponseSchema, appInfoResponseSchema, browseResponseSchema } from "@saw/contracts";
+import { WorkspaceRegistry, ConflictError } from "../services/workspace-registry.js";
+import { AuditLogService } from "../services/audit.js";
+import { healthResponseSchema, appInfoResponseSchema, browseResponseSchema, auditLogResponseSchema } from "@saw/contracts";
 
 function envGuard(fn: () => void): void {
   const keys = ["SAW_HOST", "SAW_PORT", "SAW_SESSION_TOKEN", "SAW_ALLOW_EMPTY_TOKEN", "SAW_DATA_DIR"];
@@ -51,7 +52,7 @@ async function withApi(
   process.env.SAW_DATA_DIR = dataDir;
   process.env.SAW_PORT = "0";
   process.env.SAW_ALLOW_EMPTY_TOKEN = "1";
-  const { app, registry, config } = createApp();
+  const { app, registry, auditLog, config } = createApp();
   const server = serve({ fetch: app.fetch, hostname: "127.0.0.1", port: 0 });
   await new Promise<void>((resolve) => server.once("listening", resolve));
   const address = server.address();
@@ -63,6 +64,7 @@ async function withApi(
     server.close();
     await new Promise<void>((resolve) => server.once("close", resolve));
     registry.close();
+    auditLog.close();
     removeDir(dataDir);
     for (const key of keys) {
       if (saved[key] === undefined) {
@@ -583,6 +585,699 @@ describe("api", () => {
         });
         assert.strictEqual(res.status, 404);
       });
+    });
+  });
+
+  describe("terminal execute", () => {
+    test("execute command returns stdout and exit code 0", async () => {
+      await withApi(async ({ base, token }) => {
+        const createRes = await fetch(`${base}/api/v1/workspaces/managed`, {
+          method: "POST",
+          headers: { ...authHeaders(token), "content-type": "application/json" },
+          body: JSON.stringify({ name: "terminal-test" }),
+        });
+        assert.strictEqual(createRes.status, 201);
+        const created = await createRes.json();
+
+        const enableRes = await fetch(`${base}/api/v1/workspaces/${created.id}/write/enable`, {
+          method: "POST",
+          headers: authHeaders(token),
+        });
+        assert.strictEqual(enableRes.status, 200);
+
+        const execRes = await fetch(`${base}/api/v1/workspaces/${created.id}/execute`, {
+          method: "POST",
+          headers: { ...authHeaders(token), "content-type": "application/json" },
+          body: JSON.stringify({ command: "echo hello world" }),
+        });
+        assert.strictEqual(execRes.status, 200);
+        const body = await execRes.json();
+        assert.strictEqual(body.ok, true);
+        assert.strictEqual(body.exitCode, 0);
+        assert.strictEqual(body.stdout.trim(), "hello world");
+        assert.strictEqual(body.stderr, "");
+        assert.strictEqual(body.timedOut, false);
+        assert.strictEqual(body.command, "echo hello world");
+      });
+    });
+
+    test("execute command with non-zero exit code", async () => {
+      await withApi(async ({ base, token }) => {
+        const createRes = await fetch(`${base}/api/v1/workspaces/managed`, {
+          method: "POST",
+          headers: { ...authHeaders(token), "content-type": "application/json" },
+          body: JSON.stringify({ name: "terminal-exit" }),
+        });
+        assert.strictEqual(createRes.status, 201);
+        const created = await createRes.json();
+
+        const enableRes = await fetch(`${base}/api/v1/workspaces/${created.id}/write/enable`, {
+          method: "POST",
+          headers: authHeaders(token),
+        });
+        assert.strictEqual(enableRes.status, 200);
+
+        const execRes = await fetch(`${base}/api/v1/workspaces/${created.id}/execute`, {
+          method: "POST",
+          headers: { ...authHeaders(token), "content-type": "application/json" },
+          body: JSON.stringify({ command: "exit 3" }),
+        });
+        assert.strictEqual(execRes.status, 200);
+        const body = await execRes.json();
+        assert.strictEqual(body.ok, false);
+        assert.strictEqual(body.exitCode, 3);
+      });
+    });
+
+    test("execute command on disabled workspace returns 403", async () => {
+      await withApi(async ({ base, token }) => {
+        const createRes = await fetch(`${base}/api/v1/workspaces/managed`, {
+          method: "POST",
+          headers: { ...authHeaders(token), "content-type": "application/json" },
+          body: JSON.stringify({ name: "terminal-disabled" }),
+        });
+        assert.strictEqual(createRes.status, 201);
+        const created = await createRes.json();
+
+        const execRes = await fetch(`${base}/api/v1/workspaces/${created.id}/execute`, {
+          method: "POST",
+          headers: { ...authHeaders(token), "content-type": "application/json" },
+          body: JSON.stringify({ command: "echo hi" }),
+        });
+        assert.strictEqual(execRes.status, 403);
+      });
+    });
+
+    test("execute command cwd outside workspace returns 400", async () => {
+      await withApi(async ({ base, token }) => {
+        const createRes = await fetch(`${base}/api/v1/workspaces/managed`, {
+          method: "POST",
+          headers: { ...authHeaders(token), "content-type": "application/json" },
+          body: JSON.stringify({ name: "terminal-cwd" }),
+        });
+        assert.strictEqual(createRes.status, 201);
+        const created = await createRes.json();
+
+        const enableRes = await fetch(`${base}/api/v1/workspaces/${created.id}/write/enable`, {
+          method: "POST",
+          headers: authHeaders(token),
+        });
+        assert.strictEqual(enableRes.status, 200);
+
+        const execRes = await fetch(`${base}/api/v1/workspaces/${created.id}/execute`, {
+          method: "POST",
+          headers: { ...authHeaders(token), "content-type": "application/json" },
+          body: JSON.stringify({ command: "cd", cwd: "../../../tmp" }),
+        });
+        assert.strictEqual(execRes.status, 400);
+      });
+    });
+
+    test("execute command on unknown workspace returns 404", async () => {
+      await withApi(async ({ base, token }) => {
+        const res = await fetch(
+          `${base}/api/v1/workspaces/00000000-0000-0000-0000-000000000000/execute`,
+          {
+            method: "POST",
+            headers: { ...authHeaders(token), "content-type": "application/json" },
+            body: JSON.stringify({ command: "echo hi" }),
+          }
+        );
+        assert.strictEqual(res.status, 404);
+      });
+    });
+  });
+
+  describe("git", () => {
+    test("git status on non-git repo returns isGitRepo false", async () => {
+      await withApi(async ({ base, token }) => {
+        const createRes = await fetch(`${base}/api/v1/workspaces/managed`, {
+          method: "POST",
+          headers: { ...authHeaders(token), "content-type": "application/json" },
+          body: JSON.stringify({ name: "git-status-test" }),
+        });
+        assert.strictEqual(createRes.status, 201);
+        const created = await createRes.json();
+
+        const enableRes = await fetch(`${base}/api/v1/workspaces/${created.id}/write/enable`, {
+          method: "POST",
+          headers: authHeaders(token),
+        });
+        assert.strictEqual(enableRes.status, 200);
+
+        const res = await fetch(
+          `${base}/api/v1/workspaces/${created.id}/git/status`,
+          { headers: authHeaders(token) }
+        );
+        assert.strictEqual(res.status, 200);
+        const body = await res.json();
+        assert.strictEqual(body.ok, true);
+        assert.strictEqual(body.isGitRepo, false);
+        assert.strictEqual(body.branch, null);
+      });
+    });
+
+    test("git init then status shows branch and clean state", async () => {
+      await withApi(async ({ base, token }) => {
+        const createRes = await fetch(`${base}/api/v1/workspaces/managed`, {
+          method: "POST",
+          headers: { ...authHeaders(token), "content-type": "application/json" },
+          body: JSON.stringify({ name: "git-init-test" }),
+        });
+        assert.strictEqual(createRes.status, 201);
+        const created = await createRes.json();
+
+        const enableRes = await fetch(`${base}/api/v1/workspaces/${created.id}/write/enable`, {
+          method: "POST",
+          headers: authHeaders(token),
+        });
+        assert.strictEqual(enableRes.status, 200);
+
+        // Init a git repo in the workspace.
+        const initRes = await fetch(`${base}/api/v1/workspaces/${created.id}/execute`, {
+          method: "POST",
+          headers: { ...authHeaders(token), "content-type": "application/json" },
+          body: JSON.stringify({ command: "git init" }),
+        });
+        assert.strictEqual(initRes.status, 200);
+        const initBody = await initRes.json();
+        assert.strictEqual(initBody.ok, true);
+
+        // Set git config.
+        const configRes = await fetch(`${base}/api/v1/workspaces/${created.id}/execute`, {
+          method: "POST",
+          headers: { ...authHeaders(token), "content-type": "application/json" },
+          body: JSON.stringify({ command: "git config user.email test@test.com" }),
+        });
+        assert.strictEqual(configRes.status, 200);
+        const configRes2 = await fetch(`${base}/api/v1/workspaces/${created.id}/execute`, {
+          method: "POST",
+          headers: { ...authHeaders(token), "content-type": "application/json" },
+          body: JSON.stringify({ command: "git config user.name Test" }),
+        });
+        assert.strictEqual(configRes2.status, 200);
+
+        // Create and commit a file.
+        await fetch(`${base}/api/v1/workspaces/${created.id}/file`, {
+          method: "PUT",
+          headers: { ...authHeaders(token), "content-type": "application/json" },
+          body: JSON.stringify({ path: "hello.txt", content: "hello" }),
+        });
+
+        const commitRes = await fetch(`${base}/api/v1/workspaces/${created.id}/git/commit`, {
+          method: "POST",
+          headers: { ...authHeaders(token), "content-type": "application/json" },
+          body: JSON.stringify({ message: "Initial commit", addAll: true }),
+        });
+        assert.strictEqual(commitRes.status, 200);
+        const commitBody = await commitRes.json();
+        assert.strictEqual(commitBody.ok, true);
+        assert.ok(commitBody.commitHash);
+
+        // Check status.
+        const statusRes = await fetch(
+          `${base}/api/v1/workspaces/${created.id}/git/status`,
+          { headers: authHeaders(token) }
+        );
+        assert.strictEqual(statusRes.status, 200);
+        const statusBody = await statusRes.json();
+        assert.strictEqual(statusBody.ok, true);
+        assert.strictEqual(statusBody.isGitRepo, true);
+        assert.strictEqual(statusBody.branch, "master");
+        assert.strictEqual(statusBody.staged.length, 0);
+        assert.strictEqual(statusBody.unstaged.length, 0);
+      });
+    });
+
+    test("git diff returns empty on clean repo", async () => {
+      await withApi(async ({ base, token }) => {
+        const createRes = await fetch(`${base}/api/v1/workspaces/managed`, {
+          method: "POST",
+          headers: { ...authHeaders(token), "content-type": "application/json" },
+          body: JSON.stringify({ name: "git-diff-test" }),
+        });
+        assert.strictEqual(createRes.status, 201);
+        const created = await createRes.json();
+
+        const enableRes = await fetch(`${base}/api/v1/workspaces/${created.id}/write/enable`, {
+          method: "POST",
+          headers: authHeaders(token),
+        });
+        assert.strictEqual(enableRes.status, 200);
+
+        await fetch(`${base}/api/v1/workspaces/${created.id}/execute`, {
+          method: "POST",
+          headers: { ...authHeaders(token), "content-type": "application/json" },
+          body: JSON.stringify({ command: "git init" }),
+        });
+        await fetch(`${base}/api/v1/workspaces/${created.id}/execute`, {
+          method: "POST",
+          headers: { ...authHeaders(token), "content-type": "application/json" },
+          body: JSON.stringify({ command: "git config user.email test@test.com" }),
+        });
+        await fetch(`${base}/api/v1/workspaces/${created.id}/execute`, {
+          method: "POST",
+          headers: { ...authHeaders(token), "content-type": "application/json" },
+          body: JSON.stringify({ command: "git config user.name Test" }),
+        });
+
+        const diffRes = await fetch(
+          `${base}/api/v1/workspaces/${created.id}/git/diff`,
+          { headers: authHeaders(token) }
+        );
+        assert.strictEqual(diffRes.status, 200);
+        const diffBody = await diffRes.json();
+        assert.strictEqual(diffBody.ok, true);
+        assert.strictEqual(diffBody.hasChanges, false);
+      });
+    });
+
+    test("git branch create and list", async () => {
+      await withApi(async ({ base, token }) => {
+        const createRes = await fetch(`${base}/api/v1/workspaces/managed`, {
+          method: "POST",
+          headers: { ...authHeaders(token), "content-type": "application/json" },
+          body: JSON.stringify({ name: "git-branch-test" }),
+        });
+        assert.strictEqual(createRes.status, 201);
+        const created = await createRes.json();
+
+        const enableRes = await fetch(`${base}/api/v1/workspaces/${created.id}/write/enable`, {
+          method: "POST",
+          headers: authHeaders(token),
+        });
+        assert.strictEqual(enableRes.status, 200);
+
+        await fetch(`${base}/api/v1/workspaces/${created.id}/execute`, {
+          method: "POST",
+          headers: { ...authHeaders(token), "content-type": "application/json" },
+          body: JSON.stringify({ command: "git init" }),
+        });
+        await fetch(`${base}/api/v1/workspaces/${created.id}/execute`, {
+          method: "POST",
+          headers: { ...authHeaders(token), "content-type": "application/json" },
+          body: JSON.stringify({ command: "git config user.email test@test.com" }),
+        });
+        await fetch(`${base}/api/v1/workspaces/${created.id}/execute`, {
+          method: "POST",
+          headers: { ...authHeaders(token), "content-type": "application/json" },
+          body: JSON.stringify({ command: "git config user.name Test" }),
+        });
+
+        const branchRes = await fetch(`${base}/api/v1/workspaces/${created.id}/git/branch`, {
+          method: "POST",
+          headers: { ...authHeaders(token), "content-type": "application/json" },
+          body: JSON.stringify({ name: "feature-x", create: true }),
+        });
+        assert.strictEqual(branchRes.status, 200);
+        const branchBody = await branchRes.json();
+        assert.strictEqual(branchBody.ok, true);
+        assert.strictEqual(branchBody.branch, "feature-x");
+        assert.strictEqual(branchBody.created, true);
+      });
+    });
+
+    test("git on disabled workspace returns 403", async () => {
+      await withApi(async ({ base, token }) => {
+        const createRes = await fetch(`${base}/api/v1/workspaces/managed`, {
+          method: "POST",
+          headers: { ...authHeaders(token), "content-type": "application/json" },
+          body: JSON.stringify({ name: "git-disabled-test" }),
+        });
+        assert.strictEqual(createRes.status, 201);
+        const created = await createRes.json();
+
+        const res = await fetch(
+          `${base}/api/v1/workspaces/${created.id}/git/status`,
+          { headers: authHeaders(token) }
+        );
+        assert.strictEqual(res.status, 403);
+      });
+    });
+
+    test("git on unknown workspace returns 404", async () => {
+      await withApi(async ({ base, token }) => {
+        const res = await fetch(
+          `${base}/api/v1/workspaces/00000000-0000-0000-0000-000000000000/git/status`,
+          { headers: authHeaders(token) }
+        );
+        assert.strictEqual(res.status, 404);
+      });
+    });
+  });
+
+  describe("review", () => {
+    test("review code on disabled workspace returns 403", async () => {
+      await withApi(async ({ base, token }) => {
+        const createRes = await fetch(`${base}/api/v1/workspaces/managed`, {
+          method: "POST",
+          headers: { ...authHeaders(token), "content-type": "application/json" },
+          body: JSON.stringify({ name: "review-disabled-test" }),
+        });
+        assert.strictEqual(createRes.status, 201);
+        const created = await createRes.json();
+
+        // Write a file first
+        await fetch(`${base}/api/v1/workspaces/${created.id}/file`, {
+          method: "PUT",
+          headers: { ...authHeaders(token), "content-type": "application/json" },
+          body: JSON.stringify({ path: "hello.ts", content: "const x: number = 1;" }),
+        });
+
+        const res = await fetch(
+          `${base}/api/v1/workspaces/${created.id}/review`,
+          {
+            method: "POST",
+            headers: { ...authHeaders(token), "content-type": "application/json" },
+            body: JSON.stringify({ path: "hello.ts" }),
+          }
+        );
+        assert.strictEqual(res.status, 403);
+      });
+    });
+
+    test("review code on unknown workspace returns 404", async () => {
+      await withApi(async ({ base, token }) => {
+        const res = await fetch(
+          `${base}/api/v1/workspaces/00000000-0000-0000-0000-000000000000/review`,
+          {
+            method: "POST",
+            headers: { ...authHeaders(token), "content-type": "application/json" },
+            body: JSON.stringify({ path: "hello.ts" }),
+          }
+        );
+        assert.strictEqual(res.status, 404);
+      });
+    });
+
+    test("review code path outside workspace returns 400", async () => {
+      await withApi(async ({ base, token }) => {
+        const createRes = await fetch(`${base}/api/v1/workspaces/managed`, {
+          method: "POST",
+          headers: { ...authHeaders(token), "content-type": "application/json" },
+          body: JSON.stringify({ name: "review-path-test" }),
+        });
+        assert.strictEqual(createRes.status, 201);
+        const created = await createRes.json();
+
+        const enableRes = await fetch(`${base}/api/v1/workspaces/${created.id}/write/enable`, {
+          method: "POST",
+          headers: authHeaders(token),
+        });
+        assert.strictEqual(enableRes.status, 200);
+
+        const res = await fetch(
+          `${base}/api/v1/workspaces/${created.id}/review`,
+          {
+            method: "POST",
+            headers: { ...authHeaders(token), "content-type": "application/json" },
+            body: JSON.stringify({ path: "../../../etc/passwd" }),
+          }
+        );
+        assert.strictEqual(res.status, 400);
+      });
+    });
+
+    test("review code on non-existent path returns 400", async () => {
+      await withApi(async ({ base, token }) => {
+        const createRes = await fetch(`${base}/api/v1/workspaces/managed`, {
+          method: "POST",
+          headers: { ...authHeaders(token), "content-type": "application/json" },
+          body: JSON.stringify({ name: "review-missing-test" }),
+        });
+        assert.strictEqual(createRes.status, 201);
+        const created = await createRes.json();
+
+        const enableRes = await fetch(`${base}/api/v1/workspaces/${created.id}/write/enable`, {
+          method: "POST",
+          headers: authHeaders(token),
+        });
+        assert.strictEqual(enableRes.status, 200);
+
+        const res = await fetch(
+          `${base}/api/v1/workspaces/${created.id}/review`,
+          {
+            method: "POST",
+            headers: { ...authHeaders(token), "content-type": "application/json" },
+            body: JSON.stringify({ path: "does-not-exist.ts" }),
+          }
+        );
+        assert.strictEqual(res.status, 400);
+      });
+    });
+
+    test("review code returns 200 with issues array", async () => {
+      await withApi(async ({ base, token }) => {
+        const createRes = await fetch(`${base}/api/v1/workspaces/managed`, {
+          method: "POST",
+          headers: { ...authHeaders(token), "content-type": "application/json" },
+          body: JSON.stringify({ name: "review-success-test" }),
+        });
+        assert.strictEqual(createRes.status, 201);
+        const created = await createRes.json();
+
+        const enableRes = await fetch(`${base}/api/v1/workspaces/${created.id}/write/enable`, {
+          method: "POST",
+          headers: authHeaders(token),
+        });
+        assert.strictEqual(enableRes.status, 200);
+
+        // Write a file with an obvious issue
+        await fetch(`${base}/api/v1/workspaces/${created.id}/file`, {
+          method: "PUT",
+          headers: { ...authHeaders(token), "content-type": "application/json" },
+          body: JSON.stringify({ path: "hello.ts", content: "const x: number = 1; console.log(x);" }),
+        });
+
+        const res = await fetch(
+          `${base}/api/v1/workspaces/${created.id}/review`,
+          {
+            method: "POST",
+            headers: { ...authHeaders(token), "content-type": "application/json" },
+            body: JSON.stringify({ path: "hello.ts" }),
+          }
+        );
+        // Model router may not be configured in test environment; accept 200 or 502.
+        assert.ok(res.status === 200 || res.status === 502, `Expected 200 or 502, got ${res.status}`);
+        if (res.status === 200) {
+          const body = await res.json();
+          assert.strictEqual(body.ok, true);
+          assert.ok(Array.isArray(body.issues));
+          assert.strictEqual(typeof body.summary, "string");
+          assert.strictEqual(typeof body.filesReviewed, "number");
+        }
+      });
+    });
+
+    test("generate tests on disabled workspace returns 403", async () => {
+      await withApi(async ({ base, token }) => {
+        const createRes = await fetch(`${base}/api/v1/workspaces/managed`, {
+          method: "POST",
+          headers: { ...authHeaders(token), "content-type": "application/json" },
+          body: JSON.stringify({ name: "gen-tests-disabled-test" }),
+        });
+        assert.strictEqual(createRes.status, 201);
+        const created = await createRes.json();
+
+        const res = await fetch(
+          `${base}/api/v1/workspaces/${created.id}/review/tests/generate`,
+          {
+            method: "POST",
+            headers: { ...authHeaders(token), "content-type": "application/json" },
+            body: JSON.stringify({ path: "hello.ts" }),
+          }
+        );
+        assert.strictEqual(res.status, 403);
+      });
+    });
+
+    test("generate tests on unknown workspace returns 404", async () => {
+      await withApi(async ({ base, token }) => {
+        const res = await fetch(
+          `${base}/api/v1/workspaces/00000000-0000-0000-0000-000000000000/review/tests/generate`,
+          {
+            method: "POST",
+            headers: { ...authHeaders(token), "content-type": "application/json" },
+            body: JSON.stringify({ path: "hello.ts" }),
+          }
+        );
+        assert.strictEqual(res.status, 404);
+      });
+    });
+
+    test("run tests on disabled workspace returns 403", async () => {
+      await withApi(async ({ base, token }) => {
+        const createRes = await fetch(`${base}/api/v1/workspaces/managed`, {
+          method: "POST",
+          headers: { ...authHeaders(token), "content-type": "application/json" },
+          body: JSON.stringify({ name: "run-tests-disabled-test" }),
+        });
+        assert.strictEqual(createRes.status, 201);
+        const created = await createRes.json();
+
+        const res = await fetch(
+          `${base}/api/v1/workspaces/${created.id}/review/tests/run`,
+          {
+            method: "POST",
+            headers: { ...authHeaders(token), "content-type": "application/json" },
+            body: JSON.stringify({ command: "echo hi" }),
+          }
+        );
+        assert.strictEqual(res.status, 403);
+      });
+    });
+
+    test("fix loop on disabled workspace returns 403", async () => {
+      await withApi(async ({ base, token }) => {
+        const createRes = await fetch(`${base}/api/v1/workspaces/managed`, {
+          method: "POST",
+          headers: { ...authHeaders(token), "content-type": "application/json" },
+          body: JSON.stringify({ name: "fix-loop-disabled-test" }),
+        });
+        assert.strictEqual(createRes.status, 201);
+        const created = await createRes.json();
+
+        const res = await fetch(
+          `${base}/api/v1/workspaces/${created.id}/review/fix-loop`,
+          {
+            method: "POST",
+            headers: { ...authHeaders(token), "content-type": "application/json" },
+            body: JSON.stringify({ path: "hello.ts" }),
+          }
+        );
+        assert.strictEqual(res.status, 403);
+      });
+    });
+
+    test("fix loop on unknown workspace returns 404", async () => {
+      await withApi(async ({ base, token }) => {
+        const res = await fetch(
+          `${base}/api/v1/workspaces/00000000-0000-0000-0000-000000000000/review/fix-loop`,
+          {
+            method: "POST",
+            headers: { ...authHeaders(token), "content-type": "application/json" },
+            body: JSON.stringify({ path: "hello.ts" }),
+          }
+        );
+        assert.strictEqual(res.status, 404);
+      });
+    });
+
+    test("audit logs are written for workspace operations", async () => {
+      await withApi(async ({ base, token }) => {
+        const createRes = await fetch(`${base}/api/v1/workspaces/managed`, {
+          method: "POST",
+          headers: { ...authHeaders(token), "content-type": "application/json" },
+          body: JSON.stringify({ name: "audit-test" }),
+        });
+        assert.strictEqual(createRes.status, 201);
+        const created = await createRes.json();
+
+        const enableRes = await fetch(`${base}/api/v1/workspaces/${created.id}/write/enable`, {
+          method: "POST",
+          headers: authHeaders(token),
+        });
+        assert.strictEqual(enableRes.status, 200);
+
+        // Generate some activity that will be audited.
+        await fetch(`${base}/api/v1/workspaces/${created.id}/file`, {
+          method: "PUT",
+          headers: { ...authHeaders(token), "content-type": "application/json" },
+          body: JSON.stringify({ path: "audit.txt", content: "test" }),
+        });
+
+        // Query audit logs for this workspace.
+        const logsRes = await fetch(
+          `${base}/api/v1/workspaces/${created.id}/audit/logs?limit=50`,
+          { headers: authHeaders(token) }
+        );
+        assert.strictEqual(logsRes.status, 200);
+        const logsBody = await logsRes.json();
+        assert.ok(Array.isArray(logsBody.entries));
+        assert.strictEqual(typeof logsBody.total, "number");
+        assert.strictEqual(typeof logsBody.limit, "number");
+        assert.strictEqual(typeof logsBody.offset, "number");
+
+        // Verify at least one entry exists for the file write.
+        const writeEntry = logsBody.entries.find(
+          (e: { action: string; status: string }) =>
+            e.action.includes("put") && e.action.includes("file")
+        );
+        assert.ok(writeEntry, "Expected at least one file write audit entry");
+        assert.strictEqual(writeEntry.workspaceId, created.id);
+        assert.strictEqual(writeEntry.status, "success");
+      });
+    });
+
+    test("audit logs denied status for 403 responses", async () => {
+      await withApi(async ({ base, token }) => {
+        const createRes = await fetch(`${base}/api/v1/workspaces/managed`, {
+          method: "POST",
+          headers: { ...authHeaders(token), "content-type": "application/json" },
+          body: JSON.stringify({ name: "audit-denied-test" }),
+        });
+        assert.strictEqual(createRes.status, 201);
+        const created = await createRes.json();
+
+        // Try to write without enabling write permission -> 403 -> denied audit.
+        const writeRes = await fetch(`${base}/api/v1/workspaces/${created.id}/file`, {
+          method: "PUT",
+          headers: { ...authHeaders(token), "content-type": "application/json" },
+          body: JSON.stringify({ path: "x.txt", content: "x" }),
+        });
+        assert.strictEqual(writeRes.status, 403);
+
+        const logsRes = await fetch(
+          `${base}/api/v1/workspaces/${created.id}/audit/logs?limit=50`,
+          { headers: authHeaders(token) }
+        );
+        assert.strictEqual(logsRes.status, 200);
+        const logsBody = await logsRes.json();
+
+        const deniedEntry = logsBody.entries.find(
+          (e: { status: string }) => e.status === "denied"
+        );
+        assert.ok(deniedEntry, "Expected at least one denied audit entry");
+      });
+    });
+
+    test("audit logs on unknown workspace returns 404", async () => {
+      await withApi(async ({ base, token }) => {
+        const res = await fetch(
+          `${base}/api/v1/workspaces/00000000-0000-0000-0000-000000000000/audit/logs`,
+          { headers: authHeaders(token) }
+        );
+        assert.strictEqual(res.status, 404);
+      });
+    });
+
+    test("global audit logs endpoint returns entries", async () => {
+      await withApi(async ({ base, token }) => {
+        const res = await fetch(`${base}/api/v1/audit/logs?limit=10`, {
+          headers: authHeaders(token),
+        });
+        assert.strictEqual(res.status, 200);
+        const body = await res.json();
+        assert.ok(Array.isArray(body.entries));
+        assert.strictEqual(typeof body.total, "number");
+      });
+    });
+
+    test("audit service entries with null optional fields pass response schema", () => {
+      const dir = tempDir();
+      const svc = new AuditLogService(dir);
+      try {
+        svc.write({ workspaceId: null, action: "test nulls", status: "success" });
+        const result = svc.query({ limit: 100, offset: 0 });
+        assert.strictEqual(result.entries.length, 1);
+        assert.strictEqual(result.entries[0]!.target, null);
+        assert.strictEqual(result.entries[0]!.details, null);
+        assert.strictEqual(result.entries[0]!.ip, null);
+        auditLogResponseSchema.parse(result);
+      } finally {
+        svc.close();
+        removeDir(dir);
+      }
     });
   });
 });

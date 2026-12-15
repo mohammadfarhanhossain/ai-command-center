@@ -1,12 +1,41 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, rmSync, writeFileSync, existsSync, readdirSync, copyFileSync } from "node:fs";
+import {
+  mkdirSync,
+  rmSync,
+  writeFileSync,
+  existsSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  lstatSync,
+  readlink,
+  copyFile,
+} from "node:fs";
 import { join, resolve } from "node:path";
+import { promisify } from "node:util";
 
-const WORKSPACE_ROOT = resolve(process.cwd(), "..", "..");
-const API_DIR = join(WORKSPACE_ROOT, "apps", "api");
+const copyFileAsync = promisify(copyFile);
+const readlinkAsync = promisify(readlink);
+
+// Find workspace root by looking for pnpm-workspace.yaml
+function findWorkspaceRoot(startDir) {
+  let dir = resolve(startDir);
+  while (true) {
+    if (existsSync(join(dir, "pnpm-workspace.yaml"))) {
+      return dir;
+    }
+    const parent = resolve(dir, "..");
+    if (parent === dir) {
+      throw new Error("Could not find workspace root (pnpm-workspace.yaml not found)");
+    }
+    dir = parent;
+  }
+}
+
+const WORKSPACE_ROOT = findWorkspaceRoot(process.cwd());
 const TAURI_DIR = join(WORKSPACE_ROOT, "apps", "desktop", "src-tauri");
 const RESOURCES_DIR = join(TAURI_DIR, "resources");
-const API_DIST_DIR = join(RESOURCES_DIR, "api-dist");
+const COMPILE_SCRIPT = join(WORKSPACE_ROOT, "scripts", "compile-sidecar.cjs");
 
 function log(msg) {
   console.log(`[prepare-sidecar] ${msg}`);
@@ -14,9 +43,16 @@ function log(msg) {
 
 function run(cmd, args, opts = {}) {
   log(`$ ${cmd} ${args.join(" ")}`);
-  const result = spawnSync(cmd, args, {
+  // .cmd shims (pnpm.cmd on Windows) cannot be spawned without a shell, and
+  // shell spawning does not quote args — quote any arg containing spaces.
+  const useShell = process.platform === "win32" && cmd.endsWith(".cmd");
+  const shellArgs = useShell
+    ? args.map((a) => (a.includes(" ") ? `"${a}"` : a))
+    : args;
+  const result = spawnSync(cmd, shellArgs, {
     stdio: "inherit",
     cwd: opts.cwd || WORKSPACE_ROOT,
+    shell: useShell,
     ...opts,
   });
   if (result.status !== 0) {
@@ -25,94 +61,99 @@ function run(cmd, args, opts = {}) {
   return result;
 }
 
-function copyDir(src, dest) {
+async function copyDirRecursive(src, dest) {
   mkdirSync(dest, { recursive: true });
-  for (const entry of readdirSync(src, { withFileTypes: true })) {
+  const entries = readdirSync(src, { withFileTypes: true });
+  for (const entry of entries) {
     const srcPath = join(src, entry.name);
     const destPath = join(dest, entry.name);
-    if (entry.isDirectory()) {
-      copyDir(srcPath, destPath);
+    if (entry.isSymbolicLink()) {
+      const target = await readlinkAsync(srcPath);
+      const targetResolved = resolve(src, target);
+      if (existsSync(targetResolved)) {
+        const targetStat = statSync(targetResolved);
+        if (targetStat.isDirectory()) {
+          await copyDirRecursive(targetResolved, destPath);
+        } else {
+          await copyFileAsync(targetResolved, destPath);
+        }
+      }
+    } else if (entry.isDirectory()) {
+      await copyDirRecursive(srcPath, destPath);
     } else {
-      copyFileSync(srcPath, destPath);
+      await copyFileAsync(srcPath, destPath);
     }
   }
 }
 
-// Compile TypeScript using the TypeScript compiler API via Node.js
-function compileTypeScript(entryDir, outDir) {
-  const ts = require("typescript");
-  const configPath = ts.findConfigFile(entryDir, ts.fileExists, "tsconfig.json");
-  if (!configPath) {
-    throw new Error(`Could not find tsconfig.json in ${entryDir}`);
+// Remove build-only / dev-only artifacts from the deployed node_modules:
+// - tsx/esbuild/@types: dev tooling, never used by the compiled sidecar
+// - react/react-dom/scheduler: pulled in transitively by langgraph-sdk's
+//   React entry point; the server never loads it
+// - better-sqlite3: keep only the compiled native addon
+function pruneNodeModules(nm) {
+  const removeTop = ["tsx", "esbuild", "@esbuild", "@types", "react", "react-dom", "scheduler"];
+  for (const name of removeTop) {
+    rmSync(join(nm, name), { recursive: true, force: true });
   }
 
-  const configFile = ts.readConfigFile(configPath, ts.sys.readFile);
-  const parsedConfig = ts.parseJsonConfigFileContent(
-    configFile.config,
-    ts.sys,
-    entryDir
-  );
-
-  // Override output settings
-  parsedConfig.options.outDir = outDir;
-  parsedConfig.options.declaration = false;
-  parsedConfig.options.emitDeclarationOnly = false;
-
-  const host = ts.createCompilerHost(parsedConfig.options);
-  const sourceFiles = parsedConfig.fileNames.map((f) => {
-    return ts.createSourceFile(
-      f,
-      ts.sys.readFile(f)!,
-      ts.ScriptTarget.Latest,
-      true
-    );
-  });
-
-  // Use transpileModule for each file (simpler than full program emit)
-  // Actually, let's use the full program approach
-  const program = ts.createProgram(parsedConfig.fileNames, parsedConfig.options, host);
-  const emitResult = program.emit();
-
-  const diagnostics = [
-    ...ts.getPreEmitDiagnostics(program),
-    ...emitResult.diagnostics,
-  ];
-
-  if (diagnostics.length > 0) {
-    for (const d of diagnostics) {
-      const message = ts.flattenDiagnosticMessageText(d.messageText, " ");
-      const file = d.file ? d.file.fileName : "unknown";
-      const line = d.file ? d.file.getLineAndCharacterOfPosition(d.start!).line + 1 : 0;
-      console.error(`${file}(${line}): ${message}`);
+  const bs3 = join(nm, "better-sqlite3");
+  if (existsSync(bs3)) {
+    rmSync(join(bs3, "deps"), { recursive: true, force: true });
+    rmSync(join(bs3, "src"), { recursive: true, force: true });
+    rmSync(join(bs3, "binding.gyp"), { force: true });
+    const buildDir = join(bs3, "build");
+    if (existsSync(buildDir)) {
+      const walkDelete = (dir) => {
+        for (const entry of readdirSync(dir, { withFileTypes: true })) {
+          const p = join(dir, entry.name);
+          if (entry.isDirectory()) {
+            walkDelete(p);
+          } else if (entry.name !== "better_sqlite3.node") {
+            rmSync(p, { force: true });
+          }
+        }
+      };
+      walkDelete(buildDir);
     }
-    throw new Error(`TypeScript compilation failed with ${diagnostics.length} error(s)`);
   }
-
-  log(`TypeScript compilation complete: ${emitResult.emitFiles.length} file(s) emitted`);
 }
 
-function main() {
-  log("Preparing Tauri sidecar for AI Command Center API");
-
+async function main() {
+  log("Preparing Tauri sidecar for SAW AI Command Center API");
   // Step 1: Compile the API TypeScript to JavaScript
   log("Step 1: Compiling @saw/api TypeScript");
-  const tmpDist = join(WORKSPACE_ROOT, "tmp", "sidecar-dist");
-  rmSync(tmpDist, { recursive: true, force: true });
-  mkdirSync(tmpDist, { recursive: true });
+  run("node", [COMPILE_SCRIPT]);
 
-  compileTypeScript(API_DIR, tmpDist);
+  // Step 2: Deploy production dependencies (hoisted layout) and copy into
+  // resources/. A plain copy of apps/api/node_modules misses transitive deps
+  // (pnpm isolated layout) and leaves absolute junctions that break when
+  // installed. `pnpm deploy --config.node-linker=hoisted` produces a flat,
+  // self-contained node_modules with production deps only.
+  log("Step 2: Deploying production dependencies into resources/");
+  const stagingDir = join(WORKSPACE_ROOT, "tmp", "sidecar-deploy");
+  rmSync(stagingDir, { recursive: true, force: true });
+  const pnpmCmd = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
+  run(pnpmCmd, [
+    "--filter",
+    "@saw/api",
+    "deploy",
+    "--prod",
+    "--config.node-linker=hoisted",
+    stagingDir,
+  ]);
+  const destNodeModules = join(RESOURCES_DIR, "node_modules");
+  rmSync(destNodeModules, { recursive: true, force: true });
+  await copyDirRecursive(join(stagingDir, "node_modules"), destNodeModules);
+  rmSync(stagingDir, { recursive: true, force: true });
+  pruneNodeModules(destNodeModules);
+  log("  node_modules deployed, copied, and pruned");
 
-  // Step 2: Clean and prepare resources/api-dist
-  log("Step 2: Preparing resources/api-dist");
-  rmSync(API_DIST_DIR, { recursive: true, force: true });
-  mkdirSync(API_DIST_DIR, { recursive: true });
-
-  copyDir(tmpDist, API_DIST_DIR);
-
-  // Step 3: Create resources/package.json with production dependencies
+  // Step 3: Create resources/package.json
   log("Step 3: Creating resources/package.json");
-  const fs = require("node:fs");
-  const apiPkg = JSON.parse(fs.readFileSync(join(API_DIR, "package.json"), "utf8"));
+  const apiPkg = JSON.parse(
+    readFileSync(join(WORKSPACE_ROOT, "apps", "api", "package.json"), "utf8")
+  );
   const sidecarPkg = {
     name: "@saw/api-sidecar",
     version: "0.1.0",
@@ -122,18 +163,17 @@ function main() {
     type: "module",
     dependencies: { ...(apiPkg.dependencies || {}) },
   };
-  writeFileSync(join(RESOURCES_DIR, "package.json"), JSON.stringify(sidecarPkg, null, 2) + "\n");
-
-  // Step 4: Install production dependencies into resources/
-  log("Step 4: Installing production dependencies");
-  run("npm", ["install", "--production", "--no-audit", "--no-fund"], { cwd: RESOURCES_DIR });
-
-  // Step 5: Clean up temp
-  rmSync(tmpDist, { recursive: true, force: true });
+  writeFileSync(
+    join(RESOURCES_DIR, "package.json"),
+    JSON.stringify(sidecarPkg, null, 2) + "\n"
+  );
 
   log("Sidecar preparation complete.");
   log(`Resources directory: ${RESOURCES_DIR}`);
   log("Place node.exe in this directory for production sidecar bundling.");
 }
 
-main();
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

@@ -1,5 +1,5 @@
 import { StateGraph, START, END } from "@langchain/langgraph";
-import type { AgentState } from "./types";
+import type { AgentState } from "./types.js";
 
 export function buildAgentGraph() {
   const graph = new StateGraph<AgentState>({

@@ -1,4 +1,4 @@
-import type { Message, ModelRouter, RouterConfig } from "./types";
+import type { Message, ModelRouter, RouterConfig } from "./types.js";
 
 function resolveApiKey(config: RouterConfig): string | undefined {
   return (

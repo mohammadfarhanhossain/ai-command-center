@@ -4,7 +4,7 @@ import {
   registerExternalWorkspaceSchema,
   createManagedWorkspaceSchema,
 } from "@saw/contracts";
-import { WorkspaceRegistry, ConflictError, NotFoundError, ValidationError } from "../services/workspace-registry";
+import { WorkspaceRegistry, ConflictError, NotFoundError, ValidationError } from "../services/workspace-registry.js";
 
 const IdParams = z.object({ id: z.string().uuid() });
 

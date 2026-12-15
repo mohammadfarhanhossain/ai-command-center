@@ -21,7 +21,7 @@ import {
   type CreateDirectoryRequest,
 } from "@saw/contracts";
 import { assertInsideRoot } from "@saw/shared";
-import { WorkspaceRegistry, NotFoundError } from "../services/workspace-registry";
+import { WorkspaceRegistry, NotFoundError } from "../services/workspace-registry.js";
 
 const IdParams = z.object({ id: z.string().uuid() });
 

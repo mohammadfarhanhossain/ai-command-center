@@ -1,7 +1,7 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { createAgent } from "./agent";
-import type { Agent } from "./types";
+import { createAgent } from "./agent.js";
+import type { Agent } from "./types.js";
 
 describe("agent-core", () => {
   test("createAgent returns an Agent with id, workspaceId, and run method", () => {

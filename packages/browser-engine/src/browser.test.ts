@@ -1,7 +1,7 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { createBrowser } from "./browser";
-import type { BrowserEngine } from "./types";
+import { createBrowser } from "./browser.js";
+import type { BrowserEngine } from "./types.js";
 
 describe("browser-engine", () => {
   test("createBrowser returns a BrowserEngine with navigate, extract, close", () => {
