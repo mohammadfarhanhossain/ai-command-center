@@ -168,6 +168,43 @@ async function main() {
     JSON.stringify(sidecarPkg, null, 2) + "\n"
   );
 
+  // Step 4: Bundle Playwright Chromium next to @saw/browser-engine so the
+  // installed app can launch a browser on machines without a Playwright
+  // browser cache. Source: local ms-playwright cache (PLAYWRIGHT_BROWSERS_PATH
+  // or %LOCALAPPDATA%/ms-playwright). Missing cache only warns — dev
+  // machines fall back to Playwright's own resolution.
+  log("Step 4: Bundling Chromium for @saw/browser-engine");
+  const browsersRoot =
+    process.env.PLAYWRIGHT_BROWSERS_PATH ||
+    join(process.env.LOCALAPPDATA || "", "ms-playwright");
+  const chromiumDir = readdirSync(browsersRoot, { withFileTypes: true })
+    .filter((e) => e.isDirectory() && e.name.startsWith("chromium-"))
+    .sort((a, b) => b.name.localeCompare(a.name))[0];
+  // Playwright renamed chrome-win -> chrome-win64 in newer builds; accept both.
+  const chromiumCandidates = chromiumDir
+    ? ["chrome-win64", "chrome-win"].map((sub) => join(browsersRoot, chromiumDir.name, sub))
+    : [];
+  const chromiumSrc = chromiumCandidates.find((dir) => existsSync(join(dir, "chrome.exe"))) ?? null;
+  if (chromiumSrc && existsSync(join(chromiumSrc, "chrome.exe"))) {
+    const dest = join(
+      RESOURCES_DIR,
+      "node_modules",
+      "@saw",
+      "browser-engine",
+      "browsers",
+      "chromium"
+    );
+    rmSync(dest, { recursive: true, force: true });
+    await copyDirRecursive(chromiumSrc, dest);
+    log(`  Chromium bundled: ${chromiumSrc} -> ${dest}`);
+  } else {
+    log(
+      `  WARNING: Chromium browser cache not found under ${browsersRoot} — ` +
+        "run `npx playwright install chromium` on the build machine to bundle it. " +
+        "Browser automation will fail on machines without a Playwright cache."
+    );
+  }
+
   log("Sidecar preparation complete.");
   log(`Resources directory: ${RESOURCES_DIR}`);
   log("Place node.exe in this directory for production sidecar bundling.");
